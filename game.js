@@ -13,6 +13,12 @@ const TANK_WIDTH = 36;           // side to side
 const BARREL_LENGTH = 40;        // measured from the middle of the tank
 const BARREL_WIDTH = 8;
 
+// Bullets (both tanks)
+const BULLET_SPEED = 450;        // how fast bullets fly, in pixels per second
+const BULLET_RADIUS = 5;         // bullet size: from the middle of the circle to its edge, in pixels
+const BULLET_COOLDOWN = 0.4;     // how long a tank must wait between shots, in seconds
+const MAX_BULLETS_PER_TANK = 3;  // how many bullets each tank can have on screen at once
+
 // Player 1 - green, starts on the left
 const PLAYER_1 = {
   colour: "limegreen",
@@ -20,7 +26,7 @@ const PLAYER_1 = {
   startX: 0.15,                  // how far across the arena: 0 = left edge, 0.5 = middle, 1 = right edge
   startY: 0.5,                   // how far down the arena: 0 = top, 0.5 = middle, 1 = bottom
   startAngle: 0,                 // in degrees: 0 = right, 90 = down, 180 = left, -90 = up
-  keys: { forward: "KeyW", backward: "KeyS", left: "KeyA", right: "KeyD" }
+  keys: { forward: "KeyW", backward: "KeyS", left: "KeyA", right: "KeyD", fire: "Space" }
 };
 
 // Player 2 - orange-red, starts on the right
@@ -30,7 +36,7 @@ const PLAYER_2 = {
   startX: 0.85,
   startY: 0.5,
   startAngle: 180,
-  keys: { forward: "ArrowUp", backward: "ArrowDown", left: "ArrowLeft", right: "ArrowRight" }
+  keys: { forward: "ArrowUp", backward: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", fire: "Enter" }
 };
 
 // Arena
@@ -75,11 +81,15 @@ function createTank(player) {
     angle: player.startAngle,
     colour: player.colour,
     barrelColour: player.barrelColour,
-    keys: player.keys
+    keys: player.keys,
+    cooldownLeft: 0                  // seconds until it can fire again (0 = ready)
   };
 }
 
 const tanks = [createTank(PLAYER_1), createTank(PLAYER_2)];
+
+// Every bullet on screen, from both tanks. It starts empty.
+let bullets = [];
 
 // ============================================================
 // KEYBOARD - remember which keys are being held down
@@ -91,8 +101,8 @@ window.addEventListener("keydown", function (event) {
   // Ignore browser shortcuts such as Cmd+S
   if (event.metaKey || event.ctrlKey) return;
 
-  // Stop the arrow keys from scrolling the page
-  if (event.code.startsWith("Arrow")) event.preventDefault();
+  // Stop the arrow keys and Space from scrolling the page
+  if (event.code.startsWith("Arrow") || event.code === "Space") event.preventDefault();
 
   keysHeld[event.code] = true;
 });
@@ -186,6 +196,53 @@ function keepTankInArena(tank) {
   tank.x -= Math.max(0, Math.max(...cornerXs) - rightEdge);
   tank.y += Math.max(0, topEdge - Math.min(...cornerYs));
   tank.y -= Math.max(0, Math.max(...cornerYs) - bottomEdge);
+}
+
+// ============================================================
+// BULLETS - firing them and moving them
+// ============================================================
+
+// Fire a bullet if the tank's fire key is down and it is allowed to shoot
+function tryToFire(tank, seconds) {
+  // Count the cooldown down towards 0
+  tank.cooldownLeft = Math.max(0, tank.cooldownLeft - seconds);
+
+  if (!keysHeld[tank.keys.fire]) return; // not pressing fire
+  if (tank.cooldownLeft > 0) return;     // still waiting after the last shot
+
+  const bulletsInFlight = bullets.filter(bullet => bullet.tank === tank).length;
+  if (bulletsInFlight >= MAX_BULLETS_PER_TANK) return; // too many on screen already
+
+  bullets.push(createBullet(tank));
+  tank.cooldownLeft = BULLET_COOLDOWN;
+}
+
+// Makes one bullet at the tip of the tank's barrel
+function createBullet(tank) {
+  return {
+    x: tank.x + Math.cos(toRadians(tank.angle)) * BARREL_LENGTH,
+    y: tank.y + Math.sin(toRadians(tank.angle)) * BARREL_LENGTH,
+    angle: tank.angle, // the bullet keeps this direction, even if the tank turns later
+    tank: tank         // which tank fired it
+  };
+}
+
+// Move every bullet forward, then keep only the ones still inside the arena
+function moveBullets(seconds) {
+  for (const bullet of bullets) {
+    bullet.x += Math.cos(toRadians(bullet.angle)) * BULLET_SPEED * seconds;
+    bullet.y += Math.sin(toRadians(bullet.angle)) * BULLET_SPEED * seconds;
+  }
+
+  bullets = bullets.filter(isInsideArena);
+}
+
+// False as soon as the edge of the bullet reaches the border
+function isInsideArena(bullet) {
+  const gap = BORDER_THICKNESS + BULLET_RADIUS;
+
+  return bullet.x > gap && bullet.x < arenaWidth - gap &&
+         bullet.y > gap && bullet.y < arenaHeight - gap;
 }
 
 // ============================================================
@@ -289,6 +346,13 @@ function drawTank(tank) {
   pen.restore(); // put the pen back to normal
 }
 
+function drawBullet(bullet) {
+  pen.fillStyle = bullet.tank.colour;
+  pen.beginPath();
+  pen.arc(bullet.x, bullet.y, BULLET_RADIUS, 0, Math.PI * 2); // a full circle
+  pen.fill();
+}
+
 // ============================================================
 // GAME LOOP - move a little, draw, repeat
 // ============================================================
@@ -301,11 +365,17 @@ function gameLoop(now) {
   const seconds = Math.min(Math.max(now - lastTime, 0) / 1000, 0.05);
   lastTime = now;
 
-  // Do the same job for each tank in the list, every frame
+  // Move the bullets already in the air. New ones are added after this,
+  // so each bullet first appears right at the tip of the barrel.
+  moveBullets(seconds);
+
+  // Do the same jobs for each tank in the list, every frame
   for (const tank of tanks) moveTank(tank, seconds);
+  for (const tank of tanks) tryToFire(tank, seconds);
 
   drawArena();
   for (const tank of tanks) drawTank(tank);
+  for (const bullet of bullets) drawBullet(bullet);
 
   requestAnimationFrame(gameLoop); // ask the browser to run this again for the next frame
 }
