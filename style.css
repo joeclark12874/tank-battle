@@ -1,0 +1,12 @@
+/* Remove the browser's default gap around the page, and hide scrollbars */
+body {
+  margin: 0;
+  overflow: hidden;
+}
+
+/* Make the canvas fill the whole window */
+canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
