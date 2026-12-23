@@ -141,6 +141,44 @@ function resetGame() {
 resetGame();
 
 // ============================================================
+// SCREENS - switching between the menu, the game and Teams
+// ============================================================
+
+const menuScreen = document.getElementById("menu-screen");
+const teamsScreen = document.getElementById("teams-screen");
+
+let currentScreen = "menu"; // which screen we are on: "menu", "game" or "teams"
+
+// Every change of screen goes through here
+function showScreen(name) {
+  currentScreen = name;
+
+  // Hide each screen unless it is the one we want.
+  // On "game" both are hidden, so you can see the arena underneath.
+  menuScreen.hidden = name !== "menu";
+  teamsScreen.hidden = name !== "teams";
+
+  releaseAllKeys(); // so a key held on one screen does nothing on the next
+}
+
+// Start a fresh 1v1 game
+function startOneVsOne() {
+  resetGame();
+  showScreen("game");
+}
+
+document.getElementById("one-v-one-button").addEventListener("click", startOneVsOne);
+document.getElementById("teams-button").addEventListener("click", () => showScreen("teams"));
+document.getElementById("back-button").addEventListener("click", () => showScreen("menu"));
+
+// Share the colours from the settings with style.css, so the menu matches the game
+const pageStyle = document.documentElement.style;
+pageStyle.setProperty("--arena-colour", ARENA_COLOUR);
+pageStyle.setProperty("--border-colour", BORDER_COLOUR);
+pageStyle.setProperty("--green-colour", PLAYER_1.colour);
+pageStyle.setProperty("--orange-colour", PLAYER_2.colour);
+
+// ============================================================
 // KEYBOARD - remember which keys are being held down
 // ============================================================
 
@@ -149,6 +187,12 @@ const keysHeld = {};
 window.addEventListener("keydown", function (event) {
   // Ignore browser shortcuts such as Cmd+S
   if (event.metaKey || event.ctrlKey) return;
+
+  // Escape always goes back to the menu
+  if (event.code === "Escape") showScreen("menu");
+
+  // The rest of the keys only do something during a game
+  if (currentScreen !== "game") return;
 
   // Stop the arrow keys and Space from scrolling the page
   if (event.code.startsWith("Arrow") || event.code === "Space") event.preventDefault();
@@ -162,13 +206,16 @@ window.addEventListener("keyup", function (event) {
   keysHeld[event.code] = false;
 });
 
-// If you click away to another window, let go of every key,
-// so the tanks don't keep driving by themselves.
-window.addEventListener("blur", function () {
+// Forget every key that was being held down
+function releaseAllKeys() {
   for (const key in keysHeld) {
     keysHeld[key] = false;
   }
-});
+}
+
+// If you click away to another window, let go of every key,
+// so the tanks don't keep driving by themselves.
+window.addEventListener("blur", releaseAllKeys);
 
 // ============================================================
 // MOVING A TANK
@@ -620,14 +667,8 @@ function drawOutlinedText(text, y, size, colour) {
 // GAME LOOP - move a little, draw, repeat
 // ============================================================
 
-let lastTime = performance.now();
-
-function gameLoop(now) {
-  // Time since the last frame, in seconds. We cap it at 0.05 so a tank
-  // doesn't leap across the arena if the browser pauses for a moment.
-  const seconds = Math.min(Math.max(now - lastTime, 0) / 1000, 0.05);
-  lastTime = now;
-
+// One frame of the 1v1 game
+function playOneFrame(seconds) {
   // Move the bullets already in the air. New ones are added after this,
   // so each bullet first appears right at the tip of the barrel.
   if (!winner) moveBullets(seconds);
@@ -641,11 +682,22 @@ function gameLoop(now) {
 
   if (explosion) explosion.age += seconds;
 
-  drawArena();
   for (const tank of tanks) drawTank(tank);
   for (const bullet of bullets) drawBullet(bullet);
   if (explosion) drawExplosion();
   if (winner) drawWinMessage();
+}
+
+let lastTime = performance.now();
+
+function gameLoop(now) {
+  // Time since the last frame, in seconds. We cap it at 0.05 so a tank
+  // doesn't leap across the arena if the browser pauses for a moment.
+  const seconds = Math.min(Math.max(now - lastTime, 0) / 1000, 0.05);
+  lastTime = now;
+
+  drawArena(); // always drawn, so it is the background for the menu too
+  if (currentScreen === "game") playOneFrame(seconds);
 
   requestAnimationFrame(gameLoop); // ask the browser to run this again for the next frame
 }

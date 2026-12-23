@@ -10,3 +10,75 @@ canvas {
   width: 100vw;
   height: 100vh;
 }
+
+/* ---------- Menu screens ----------
+   Colours written as var(--something) are sent here by game.js,
+   so the menu always matches the colours in the game's settings. */
+
+/* A see-through layer over the whole window, with its panel in the middle */
+.screen {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65); /* dims the arena behind: 0 = clear, 1 = solid black */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Screens marked "hidden" are not shown */
+.screen[hidden] {
+  display: none;
+}
+
+/* The box in the middle, drawn like a mini arena */
+.panel {
+  box-sizing: border-box;
+  width: 520px;
+  max-width: 90vw;
+  padding: 40px;
+  background: var(--arena-colour);
+  border: 8px solid var(--border-colour);
+  color: white;
+  font-family: sans-serif;
+  text-align: center;
+}
+
+.panel h1 {
+  margin: 0 0 32px;
+  font-size: 52px;
+}
+
+.panel p {
+  margin: 24px 0 0;
+  color: var(--border-colour);
+}
+
+.panel button {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+  padding: 16px;
+  border: none;
+  color: var(--arena-colour);
+  font: bold 26px sans-serif;
+  cursor: pointer;
+}
+
+.green-button {
+  background: var(--green-colour);
+}
+
+.orange-button {
+  background: var(--orange-colour);
+}
+
+/* Brighten a button when the mouse is over it */
+.panel button:hover {
+  filter: brightness(1.15);
+}
+
+/* Outline the button chosen with the Tab key */
+.panel button:focus-visible {
+  outline: 4px solid white;
+  outline-offset: 2px;
+}
