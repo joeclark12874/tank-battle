@@ -9,6 +9,16 @@
   <!-- The canvas is the blank sheet that game.js draws on -->
   <canvas id="arena"></canvas>
 
+  <!-- The start menu. It sits on top of the canvas -->
+  <div id="menu-screen" class="screen">
+    <div class="panel">
+      <h1>Tank Battle</h1>
+      <button id="one-v-one-button" class="green-button">1v1</button>
+      <button id="teams-button" class="orange-button">Teams</button>
+      <p>Press Escape to return to this menu</p>
+    </div>
+  </div>
+
   <!-- Loaded last, so the canvas already exists when the game starts -->
   <script src="game.js"></script>
 </body>
