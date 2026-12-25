@@ -18,7 +18,7 @@ const BULLET_SPEED = 450;        // how fast bullets fly, in pixels per second
 const BULLET_RADIUS = 5;         // bullet size: from the middle of the circle to its edge, in pixels
 const BULLET_COOLDOWN = 0.4;     // how long a player must wait between shots, in seconds
 const MAX_BULLETS_PER_TANK = 3;  // how many bullets each tank can have on screen at once
-const MAX_BOUNCES = 3;           // how many times a bullet can bounce. The next thing it hits, it disappears
+const MAX_BOUNCES = 0;           // how many times a bullet can bounce. The next thing it hits, it disappears
 
 // Explosion (when a tank is hit)
 const EXPLOSION_SIZE = 90;       // how big it grows: from the middle of the circle to its edge, in pixels
@@ -54,18 +54,25 @@ const PLAYER_2 = {
 const TEAMS_START_1 = { startX: 0.15, startY: 0.4, startAngle: 0 };
 const TEAMS_START_2 = { startX: 0.15, startY: 0.6, startAngle: 0 };
 
-// The bot (Teams mode only)
+// Rounds (Teams mode only). Round 1 has 1 bot, round 2 has 2 bots, and so on.
+const NUMBER_OF_ROUNDS = 5;      // clear this many rounds to win
+const STARTING_ROUND = 1;        // which round a new game starts on. For testing, try 5 to jump to the last round
+const COUNTDOWN_TIME = 3;        // how long the "Round X" countdown lasts, in seconds
+const BOT_SPEED_INCREASE = 10;   // how much faster bots drive each round, in pixels per second (0 = always the same)
+const ROUND_INFO_SIZE = 22;      // height of the "Round 1 of 5" letters in the corner, in pixels
+
+// The bots (Teams mode only)
 const BOT = {
-  name: "The bot",
   colour: "mediumpurple",
   barrelColour: "indigo",
-  startX: 0.85,
+  startX: 0.85,                  // the first bot starts here. Any others are spread out in BOT_START_AREA
   startY: 0.5,
   startAngle: 180,
-  speed: 130,                    // how fast it drives, in pixels per second (players use TANK_SPEED)
+  speed: 130,                    // how fast it drives in round 1, in pixels per second (players use TANK_SPEED)
   turnSpeed: 100,                // how fast it turns, in degrees per second (players use TANK_TURN_SPEED)
   cooldown: 1.2                  // time between its shots, in seconds (players use BULLET_COOLDOWN)
 };
+const BOT_START_AREA = { left: 0.65, right: 0.92, top: 0.1, bottom: 0.9 }; // 0 to 1, like startX and startY
 const BOT_AIM_INACCURACY = 12;   // how far off its aim can be, in degrees (0 = perfect aim, bigger = easier to beat)
 const BOT_FIRE_ANGLE = 8;        // it fires when its barrel is within this many degrees of where it is aiming
 const BOT_KEEP_DISTANCE = 280;   // it stops driving towards you when it is this close (and can see you), in pixels
@@ -160,6 +167,8 @@ function createTank(player, team) {
 function createBot() {
   const bot = createTank(BOT, 2);
   bot.isBot = true;
+  bot.speed += BOT_SPEED_INCREASE * (round - 1); // a little faster each round
+  moveToClearSpot(bot);
   bot.aimError = randomAimError();   // how far off its aim is at the moment, in degrees
   bot.lastX = bot.x;                 // where it was last frame, to notice when it is stuck
   bot.lastY = bot.y;
@@ -169,28 +178,76 @@ function createBot() {
   return bot;
 }
 
+// Put a new bot somewhere clear on the right side, as far as possible from the other bots.
+// It tries lots of spots, skips any that touch a wall, and keeps the best one.
+function moveToClearSpot(bot) {
+  const otherBots = tanks.filter(tank => tank.isBot);
+  let bestSpot = { x: bot.x, y: bot.y };
+  let bestGap = -1; // how far the best spot is from the nearest other bot
+
+  for (let i = 0; i < 200; i++) {
+    // The first try is the bot's normal starting spot. The rest are random.
+    if (i > 0) {
+      bot.x = arenaWidth * randomBetween(BOT_START_AREA.left, BOT_START_AREA.right);
+      bot.y = arenaHeight * randomBetween(BOT_START_AREA.top, BOT_START_AREA.bottom);
+    }
+    keepTankInArena(bot);
+    if (tankTouchesWall(bot)) continue; // no good, try another
+
+    // With no other bots yet, this is Infinity, so the first clear spot is chosen
+    const gap = Math.min(...otherBots.map(other => distanceBetween(bot, other)));
+    if (gap > bestGap) {
+      bestGap = gap;
+      bestSpot = { x: bot.x, y: bot.y };
+    }
+  }
+
+  bot.x = bestSpot.x;
+  bot.y = bestSpot.y;
+}
+
+function randomBetween(smallest, biggest) {
+  return smallest + Math.random() * (biggest - smallest);
+}
+
 let gameMode = "1v1";  // which game we are playing: "1v1" or "teams"
 let tanks = [];        // the tanks still in the game
 let bullets = [];      // every bullet on screen, from all the tanks
-let explosion = null;  // the explosion being shown (null = there isn't one)
+let explosions = [];   // the explosions being shown
 let winner = null;     // a tank from the side that won (null = still playing)
+let round = 1;         // which round we are on (Teams mode only)
+let countdownLeft = 0; // seconds until the round starts (0 = play has started. Always 0 in 1v1)
 
 // Put everything back to the start. Used when the page opens and when R is pressed.
 function resetGame() {
+  bullets = [];
+  explosions = [];
+  winner = null;
+  countdownLeft = 0;
+
   if (gameMode === "teams") {
-    // "..." copies all of a player's settings, then the Teams starting spot replaces the normal one
-    tanks = [
-      createTank({ ...PLAYER_1, ...TEAMS_START_1 }, 1),
-      createTank({ ...PLAYER_2, ...TEAMS_START_2 }, 1),
-      createBot()
-    ];
+    startRound(STARTING_ROUND);
   } else {
     tanks = [createTank(PLAYER_1, 1), createTank(PLAYER_2, 2)];
   }
+}
 
+// Set up one round of Teams mode: two fresh players, the right number of bots, and a countdown
+function startRound(newRound) {
+  round = newRound;
   bullets = [];
-  explosion = null;
-  winner = null;
+  countdownLeft = COUNTDOWN_TIME;
+
+  // "..." copies all of a player's settings, then the Teams starting spot replaces the normal one
+  tanks = [
+    createTank({ ...PLAYER_1, ...TEAMS_START_1 }, 1),
+    createTank({ ...PLAYER_2, ...TEAMS_START_2 }, 1)
+  ];
+
+  // Round 1 adds 1 bot, round 2 adds 2 bots, and so on
+  for (let i = 0; i < round; i++) {
+    tanks.push(createBot());
+  }
 }
 
 resetGame();
@@ -537,7 +594,7 @@ function moveBullets(seconds) {
       moveBulletOneStep(bullet, seconds / steps);
       checkForHit(bullet);
 
-      if (winner) return; // that hit ended the game
+      if (bullets.length === 0) return; // that hit ended the round or the game, so the bullets were cleared
     }
   }
 
@@ -643,13 +700,20 @@ function bulletTouchesTank(bullet, tank) {
          gapToBox(forward, sideways, barrel) < BULLET_RADIUS;
 }
 
-// Remove a tank and start the explosion. If only one team is left, that team wins.
+// Remove a tank and start its explosion. If only one team is left, the round or game is over.
 function blowUp(tank) {
   tanks = tanks.filter(other => other !== tank);
-  explosion = { x: tank.x, y: tank.y, age: 0 }; // age = seconds since it started
+  explosions.push({ x: tank.x, y: tank.y, age: 0 }); // age = seconds since it started
 
   const oneTeamLeft = tanks.every(other => other.team === tanks[0].team);
-  if (oneTeamLeft) {
+  if (!oneTeamLeft) return; // keep fighting
+
+  // In Teams mode, if the players are the ones left, they cleared the round
+  const clearedRound = gameMode === "teams" && !tanks[0].isBot;
+
+  if (clearedRound && round < NUMBER_OF_ROUNDS) {
+    startRound(round + 1);
+  } else {
     winner = tanks[0];
     bullets = [];
   }
@@ -809,9 +873,8 @@ function drawBullet(bullet) {
 }
 
 // A circle that grows and fades away
-function drawExplosion() {
+function drawExplosion(explosion) {
   const progress = explosion.age / EXPLOSION_TIME; // 0 = just started, 1 = finished
-  if (progress >= 1) return;
 
   pen.globalAlpha = 1 - progress; // how see-through: 1 = solid, 0 = invisible
   pen.fillStyle = EXPLOSION_COLOUR;
@@ -822,21 +885,47 @@ function drawExplosion() {
 }
 
 function drawWinMessage() {
-  let text = winner.name + " wins!"; // "Green wins!", "Orange wins!" or "The bot wins!"
-  let colour = winner.colour;
-
-  // The players win as a team, so don't name just one of them
-  if (gameMode === "teams" && !winner.isBot) {
-    text = "You win!";
-    colour = "white";
-  }
-
   const size = Math.min(MESSAGE_SIZE, arenaWidth / 8);
 
   pen.textAlign = "center";
   pen.textBaseline = "middle";
-  drawOutlinedText(text, arenaHeight / 2, size, colour);
+  drawOutlinedText(winner.name + " wins!", arenaHeight / 2, size, winner.colour); // "Green wins!" or "Orange wins!"
   drawOutlinedText("Press R to play again", arenaHeight / 2 + size, size / 3, "white");
+}
+
+// The end of a Teams game: "Victory!" or "Defeated on round 3"
+function drawTeamsResult() {
+  const text = winner.isBot ? "Defeated on round " + round : "Victory!";
+  const size = Math.min(MESSAGE_SIZE, arenaWidth / 12); // smaller than in 1v1, because the text is longer
+
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  drawOutlinedText(text, arenaHeight / 2, size, "white");
+  drawOutlinedText("Press R to play again", arenaHeight / 2 + size, size / 3, "white");
+  drawOutlinedText("Press Escape for the menu", arenaHeight / 2 + size * 1.5, size / 3, "white");
+}
+
+// "Round 2" with 3, 2, 1 underneath
+function drawCountdown() {
+  const size = Math.min(MESSAGE_SIZE, arenaWidth / 8);
+
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  drawOutlinedText("Round " + round, arenaHeight / 2 - size / 2, size, "white");
+  drawOutlinedText(Math.ceil(countdownLeft), arenaHeight / 2 + size / 2, size, "white"); // ceil rounds up: 2.4 shows as 3
+}
+
+// The round and the number of bots left, in the top left corner
+function drawRoundInfo() {
+  const botsLeft = tanks.filter(tank => tank.isBot).length;
+  const gap = BORDER_THICKNESS + 12; // how far from the edges of the window
+
+  pen.textAlign = "left";
+  pen.textBaseline = "top";
+  pen.font = "bold " + ROUND_INFO_SIZE + "px sans-serif";
+  pen.fillStyle = "white";
+  pen.fillText("Round " + round + " of " + NUMBER_OF_ROUNDS, gap, gap);
+  pen.fillText("Bots left: " + botsLeft, gap, gap + ROUND_INFO_SIZE * 1.3);
 }
 
 // Text in the middle of the screen, with a dark outline so it shows up on top of walls
@@ -854,26 +943,39 @@ function drawOutlinedText(text, y, size, colour) {
 // GAME LOOP - move a little, draw, repeat
 // ============================================================
 
+// Tanks and bullets stay still during a countdown, and once the game is over
+function isFrozen() {
+  return winner !== null || countdownLeft > 0;
+}
+
 // One frame of the game (1v1 or Teams)
 function playOneFrame(seconds) {
+  countdownLeft = Math.max(0, countdownLeft - seconds);
+
   // Move the bullets already in the air. New ones are added after this,
   // so each bullet first appears right at the tip of the barrel.
-  if (!winner) moveBullets(seconds);
+  if (!isFrozen()) moveBullets(seconds);
 
   // Do the same jobs for each tank in the list, every frame.
-  // Once somebody has won, everything stays still until R is pressed.
-  if (!winner) {
+  // We check again, because a bullet may have just ended the round or the game.
+  if (!isFrozen()) {
     for (const tank of tanks) tank.controls = chooseControls(tank, seconds);
     for (const tank of tanks) moveTank(tank, seconds);
     for (const tank of tanks) tryToFire(tank, seconds);
   }
 
-  if (explosion) explosion.age += seconds;
+  // Age the explosions, then throw away the finished ones
+  for (const explosion of explosions) explosion.age += seconds;
+  explosions = explosions.filter(explosion => explosion.age < EXPLOSION_TIME);
 
+  if (gameMode === "teams") drawRoundInfo(); // drawn first, so tanks and bullets show up on top of it
   for (const tank of tanks) drawTank(tank);
   for (const bullet of bullets) drawBullet(bullet);
-  if (explosion) drawExplosion();
-  if (winner) drawWinMessage();
+  for (const explosion of explosions) drawExplosion(explosion);
+
+  if (countdownLeft > 0) drawCountdown();
+  if (winner && gameMode === "teams") drawTeamsResult();
+  if (winner && gameMode === "1v1") drawWinMessage();
 }
 
 let lastTime = performance.now();
